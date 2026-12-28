@@ -1,0 +1,54 @@
+name: Auto Farm One More Floor
+
+on:
+  schedule:
+    # เริ่มรอบใหม่ทุกๆ 5 ชั่วโมง (00:00, 05:00, 10:00, 15:00, 20:00 UTC)
+    - cron: '0 */5 * * *'
+  workflow_dispatch: # ปุ่มกดรันด้วยตัวเองไว้เทสต์
+
+jobs:
+  farm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    # ย้าย concurrency เข้ามาไว้ข้างใน job เพื่อให้รู้จัก matrix.account
+    concurrency:
+      group: onemorefloorplay-farm-${{ matrix.account }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false # ถ้าบัญชีหนึ่งล่ม อีกบัญชีจะยังรันต่อจนจบ
+      matrix:
+        include:
+          - account: acc1
+            secret_name: GAME_STORAGE_STATE
+          - account: acc2
+            secret_name: GAME_STORAGE_STATE_2
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Playwright & Chromium
+        run: |
+          pip install playwright
+          playwright install chromium
+
+      - name: Run Farm Script
+        env:
+          GAME_STORAGE_STATE: ${{ secrets[matrix.secret_name] }}
+          STAY_SECONDS: '18000'
+        run: python farm.py
+
+      - name: Upload Screenshots Only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: game-screenshots-${{ matrix.account }}
+          path: |
+            start.png
+            end.png
+          retention-days: 3
