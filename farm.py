@@ -9,9 +9,14 @@ from playwright.sync_api import sync_playwright
 
 GAME_URL = "https://onemorefloorplay.com/"
 # ตั้งเวลาเปิดเกมทิ้งไว้ต่อรอบ (วินาที) ค่าเริ่มต้น 300 = 5 นาที
-STAY_SECONDS = max(0, int(os.environ.get("STAY_SECONDS", "300")))
+def _parse_int_env(name: str, default: str) -> int:
+    raw = os.environ.get(name, default).strip(" \t\r\n`'\"")
+    return max(0, int(raw or default))
+
+
+STAY_SECONDS = _parse_int_env("STAY_SECONDS", "300")
 # แคปหน้าจอส่งเข้า Telegram ทุกๆ กี่วินาที (3600 = 1 ชั่วโมง, 0 = เฉพาะตอนเริ่มและตอนจบ)
-SCREENSHOT_INTERVAL = max(0, int(os.environ.get("SCREENSHOT_INTERVAL", "3600")))
+SCREENSHOT_INTERVAL = _parse_int_env("SCREENSHOT_INTERVAL", "3600")
 ACCOUNT_NAME = os.environ.get("ACCOUNT_NAME", "acc")
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
