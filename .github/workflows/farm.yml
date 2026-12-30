@@ -20,16 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 340
     concurrency:
-      group: onemorefloorplay-farm-${{ matrix.account }}
+      group: onemorefloorplay-farm-acc1
       cancel-in-progress: false
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - account: acc1
-            secret_name: GAME_STORAGE_STATE
-          - account: acc2
-            secret_name: GAME_STORAGE_STATE_2
 
     steps:
       - name: Checkout repository
@@ -47,8 +39,8 @@ jobs:
 
       - name: Run Farm Script
         env:
-          ACCOUNT_NAME: ${{ matrix.account }}
-          GAME_STORAGE_STATE: ${{ secrets[matrix.secret_name] }}
+          ACCOUNT_NAME: acc1
+          GAME_STORAGE_STATE: ${{ secrets.GAME_STORAGE_STATE }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           STAY_SECONDS: ${{ inputs.stay_seconds || '18000' }}
