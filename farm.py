@@ -1,11 +1,111 @@
-import os
 import json
+import os
 import time
+import urllib.error
+import urllib.request
+import uuid
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 GAME_URL = "https://onemorefloorplay.com/"
-# ตั้งเวลาเปิดเกมทิ้งไว้ต่อรอบ (วินาที) 300 = 5 นาที
-STAY_SECONDS = int(os.environ.get("STAY_SECONDS", "300"))
+# ตั้งเวลาเปิดเกมทิ้งไว้ต่อรอบ (วินาที) ค่าเริ่มต้น 300 = 5 นาที
+STAY_SECONDS = max(0, int(os.environ.get("STAY_SECONDS", "300")))
+# แคปหน้าจอส่งเข้า Telegram ทุกๆ กี่วินาที (3600 = 1 ชั่วโมง, 0 = เฉพาะตอนเริ่มและตอนจบ)
+SCREENSHOT_INTERVAL = max(0, int(os.environ.get("SCREENSHOT_INTERVAL", "3600")))
+ACCOUNT_NAME = os.environ.get("ACCOUNT_NAME", "acc")
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+
+
+def format_duration(seconds: int) -> str:
+    seconds = max(0, int(seconds))
+    hours, rem = divmod(seconds, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f"{hours} ชม. {minutes} นาที"
+    if minutes:
+        return f"{minutes} นาที" if secs == 0 else f"{minutes} นาที {secs} วินาที"
+    return f"{secs} วินาที"
+
+
+def _log_telegram_error(prefix: str, exc: Exception) -> None:
+    # ไม่พิมพ์ URL เพื่อป้องกัน Token หลุดลง Log สาธารณะ
+    if isinstance(exc, urllib.error.HTTPError):
+        print(f"{prefix}: HTTP {exc.code}")
+    else:
+        print(f"{prefix}: {type(exc).__name__}")
+
+
+def send_telegram_message(text: str) -> bool:
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        print("ข้ามการส่งข้อความ Telegram (ไม่ได้ตั้งค่า TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID)")
+        return False
+
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    payload = json.dumps({
+        "chat_id": TELEGRAM_CHAT_ID,
+        "text": text,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.status == 200
+    except Exception as exc:
+        _log_telegram_error("ส่งข้อความ Telegram ไม่สำเร็จ", exc)
+        return False
+
+
+def send_telegram_photo(photo_path: str, caption: str = "") -> bool:
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        print("ข้ามการส่งรูป Telegram (ไม่ได้ตั้งค่า TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID)")
+        return False
+
+    boundary = f"----WebKitFormBoundary{uuid.uuid4().hex}"
+    parts: list[bytes] = []
+
+    def add_field(name: str, value: str) -> None:
+        parts.append(
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
+            f"{value}\r\n".encode("utf-8")
+        )
+
+    add_field("chat_id", TELEGRAM_CHAT_ID)
+    if caption:
+        add_field("caption", caption[:1024])
+
+    with open(photo_path, "rb") as f:
+        image_bytes = f.read()
+
+    filename = os.path.basename(photo_path)
+    parts.append(
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="photo"; filename="{filename}"\r\n'
+        f"Content-Type: image/png\r\n\r\n".encode("utf-8")
+    )
+    parts.append(image_bytes)
+    parts.append(f"\r\n--{boundary}--\r\n".encode("utf-8"))
+    body = b"".join(parts)
+
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto"
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return resp.status == 200
+    except Exception as exc:
+        _log_telegram_error("ส่งรูป Telegram ไม่สำเร็จ", exc)
+        return False
+
 
 def run():
     storage_state_env = os.environ.get("GAME_STORAGE_STATE")
@@ -13,37 +113,90 @@ def run():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         context = None
+        page = None
         try:
             if storage_state_env:
                 state_dict = json.loads(storage_state_env)
                 context = browser.new_context(
                     storage_state=state_dict,
-                    viewport={"width": 1280, "height": 720}
+                    viewport={"width": 1280, "height": 720},
                 )
             else:
                 context = browser.new_context(viewport={"width": 1280, "height": 720})
 
             page = context.new_page()
-            print(f"กำลังเปิดเกม: {GAME_URL}")
-            page.goto(GAME_URL, wait_until="networkidle", timeout=60000)
+            print(f"[{ACCOUNT_NAME}] กำลังเปิดเกม: {GAME_URL}")
+            try:
+                page.goto(GAME_URL, wait_until="networkidle", timeout=60000)
+            except PlaywrightTimeoutError:
+                print(f"[{ACCOUNT_NAME}] คำเตือน: โหลด networkidle เกิน 60 วินาที แต่จะดำเนินการต่อ")
 
-            # รอให้เกมโหลดเสร็จ 5 วินาที แล้วถ่ายรูปตอนเข้า
+            # รอให้เกมโหลดเสร็จ 5 วินาที แล้วถ่ายรูปตอนเข้าส่ง Telegram
             time.sleep(5)
             page.screenshot(path="start.png")
+            send_telegram_photo(
+                "start.png",
+                caption=f"[{ACCOUNT_NAME}] เริ่มเปิดเกมแล้ว (จะเปิดทิ้งไว้ {format_duration(STAY_SECONDS)})",
+            )
 
-            # ปล่อยให้เกมรันตามเวลาที่ตั้งไว้
-            print(f"เปิดเกมทิ้งไว้ {STAY_SECONDS} วินาที...")
-            time.sleep(STAY_SECONDS)
+            # ปล่อยให้เกมรันตามเวลาที่ตั้งไว้ พร้อมส่งรูปเป็นระยะ
+            print(f"[{ACCOUNT_NAME}] เปิดเกมทิ้งไว้ {STAY_SECONDS} วินาที (ส่งรูปทุก {SCREENSHOT_INTERVAL} วินาที)...")
+            start_time = time.monotonic()
+            end_time = start_time + STAY_SECONDS
+            next_shot_time = start_time + SCREENSHOT_INTERVAL if SCREENSHOT_INTERVAL > 0 else end_time + 1
+
+            while True:
+                now = time.monotonic()
+                remaining = end_time - now
+                if remaining <= 0:
+                    break
+
+                if SCREENSHOT_INTERVAL > 0 and now >= next_shot_time and remaining > 10:
+                    elapsed = int(now - start_time)
+                    page.screenshot(path="mid.png")
+                    send_telegram_photo(
+                        "mid.png",
+                        caption=(
+                            f"[{ACCOUNT_NAME}] อัปเดตระหว่างฟาร์ม\n"
+                            f"ผ่านไป: {format_duration(elapsed)} | เหลือ: {format_duration(int(remaining))}"
+                        ),
+                    )
+                    while next_shot_time <= now:
+                        next_shot_time += SCREENSHOT_INTERVAL
+
+                sleep_target = min(end_time, next_shot_time)
+                sleep_seconds = max(0.0, sleep_target - time.monotonic())
+                if sleep_seconds > 0:
+                    time.sleep(sleep_seconds)
 
             # รอเพิ่มอีก 5 วินาที เผื่อเกมทำ Auto-save รอบสุดท้าย
             time.sleep(5)
             page.screenshot(path="end.png")
-            print("จบการทำงานรอบนี้เรียบร้อย")
+            send_telegram_photo(
+                "end.png",
+                caption=f"[{ACCOUNT_NAME}] จบรอบการฟาร์มแล้ว (เปิดรวม {format_duration(STAY_SECONDS)})",
+            )
+            print(f"[{ACCOUNT_NAME}] จบการทำงานรอบนี้เรียบร้อย")
 
+        except Exception as exc:
+            print(f"[{ACCOUNT_NAME}] เกิดข้อผิดพลาด: {type(exc).__name__}: {exc}")
+            if page is not None:
+                try:
+                    page.screenshot(path="error.png")
+                    send_telegram_photo(
+                        "error.png",
+                        caption=f"[{ACCOUNT_NAME}] เกิดข้อผิดพลาด: {type(exc).__name__}",
+                    )
+                except Exception:
+                    send_telegram_message(f"[{ACCOUNT_NAME}] เกิดข้อผิดพลาด: {type(exc).__name__}")
+            else:
+                send_telegram_message(f"[{ACCOUNT_NAME}] เกิดข้อผิดพลาด: {type(exc).__name__}")
+            raise
         finally:
             if context:
                 context.close()
             browser.close()
+
 
 if __name__ == "__main__":
     run()

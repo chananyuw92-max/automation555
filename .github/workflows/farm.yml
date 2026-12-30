@@ -4,18 +4,26 @@ on:
   schedule:
     # เริ่มรอบใหม่ทุกๆ 5 ชั่วโมง (00:00, 05:00, 10:00, 15:00, 20:00 UTC)
     - cron: '0 */5 * * *'
-  workflow_dispatch: # ปุ่มกดรันด้วยตัวเองไว้เทสต์
+  workflow_dispatch:
+    inputs:
+      stay_seconds:
+        description: 'เวลาเปิดเกมทิ้งไว้ต่อรอบ (วินาที) ค่าเริ่มต้น 18000 = 5 ชม.'
+        required: false
+        default: '18000'
+      screenshot_interval:
+        description: 'ส่งรูปเข้า Telegram ทุกๆ กี่วินาที (3600 = 1 ชม., 0 = เฉพาะเริ่ม/จบ)'
+        required: false
+        default: '3600'
 
 jobs:
   farm:
     runs-on: ubuntu-latest
     timeout-minutes: 340
-    # ย้าย concurrency เข้ามาไว้ข้างใน job เพื่อให้รู้จัก matrix.account
     concurrency:
       group: onemorefloorplay-farm-${{ matrix.account }}
       cancel-in-progress: false
     strategy:
-      fail-fast: false # ถ้าบัญชีหนึ่งล่ม อีกบัญชีจะยังรันต่อจนจบ
+      fail-fast: false
       matrix:
         include:
           - account: acc1
@@ -39,16 +47,10 @@ jobs:
 
       - name: Run Farm Script
         env:
+          ACCOUNT_NAME: ${{ matrix.account }}
           GAME_STORAGE_STATE: ${{ secrets[matrix.secret_name] }}
-          STAY_SECONDS: '18000'
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          STAY_SECONDS: ${{ inputs.stay_seconds || '18000' }}
+          SCREENSHOT_INTERVAL: ${{ inputs.screenshot_interval || '3600' }}
         run: python farm.py
-
-      - name: Upload Screenshots Only
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: game-screenshots-${{ matrix.account }}
-          path: |
-            start.png
-            end.png
-          retention-days: 3

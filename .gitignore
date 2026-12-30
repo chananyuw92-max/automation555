@@ -1,5 +1,7 @@
 state.json
 start.png
+mid.png
 end.png
+error.png
 __pycache__/
 *.pyc
